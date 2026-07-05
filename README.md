@@ -9,6 +9,8 @@
 ```
 .idea
 .venv
+alembic.ini
+/alembic
 ```
 
 ### 2.通过终端安装包
@@ -119,21 +121,21 @@ class User(Base):
 
 ```
 
-### 9.创建schemas.py
+### 9.创建schemas/user.py
 
 ````python
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, Field
 from datetime import datetime
 
 class UserCreate(BaseModel):
-    username: str
-    email: str
-    password: str
+    username: str = Field(min_length=3, max_length=50)
+    email: EmailStr
+    password: str = Field(min_length=3, max_length=100)
 
 class UserResponse(BaseModel):
     id: int
     username: str
-    email: str
+    email: EmailStr
     is_active: bool
     created_at: datetime
 
@@ -143,6 +145,10 @@ class UserResponse(BaseModel):
 class LoginFrom(BaseModel):
     username: str
     password: str
+
+class LoginResponse(BaseModel):
+    message: str
+    user: UserResponse | None
 ````
 
 ### 10.创建crud/user.py
@@ -152,6 +158,7 @@ class LoginFrom(BaseModel):
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from core.securiy import get_password_hash, verify_password
 from models.user import User
 
 
@@ -173,7 +180,7 @@ def get_user_by_email(db: Session, email: str):
 
 
 def create_user(db: Session, username: str, email: str, password: str):
-    db_user = User(username=username, email=email, password=password)
+    db_user = User(username=username, email=email, password=get_password_hash(password))
 
     db.add(db_user)
     db.commit()
@@ -183,36 +190,81 @@ def create_user(db: Session, username: str, email: str, password: str):
 
 
 def authenticate_user(db: Session, username: str, password: str):
-    db_user = get_user_by_username_password(db, username, password)
+    db_user = get_user_by_username(db, username)
     if not db_user:
         return None
+
+    if not verify_password(password, db_user.password):
+        return None
+
     return db_user
 
 
 # if __name__ == '__main__':
 #     from db.session import get_db
-# 
+#
 #     db = next(get_db())
 #     # print(type(db))
 #     create_user(db, username='tom', email='tom@qq.com', password='1')
-# 
+#
 #     print("--->", get_user_by_username(db, username='tom'))
 #     print("--->", get_user_by_email(db, email='tom@qq.com'))
 #     print("--->", get_user_by_username_password(db, username='tom', password='1'))
 ```
 
-### 11.创建main.py
+### 11.创建api/user.py
 
 ```python
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import Depends, HTTPException, APIRouter
 from sqlalchemy.orm import Session
-from starlette.middleware.cors import CORSMiddleware
-from crud import user
+from starlette import status
+
+from crud.user import get_user_by_username, get_user_by_email, create_user, authenticate_user
 from db.session import get_db
 from schemas.user import LoginFrom, UserResponse, UserCreate, LoginResponse
 
-app = FastAPI()
+# 创建用户路由分组
+router = APIRouter(prefix="/users", tags=["用户"])
 
+
+# 注册接口
+@router.post("/register", response_model=UserResponse)
+def register(user_in: UserCreate, db: Session = Depends(get_db)):
+    # 检查用户名是否已存在
+    db_user = get_user_by_username(db, username=user_in.username)
+    print(db_user)
+    if db_user:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="用户名已注册")
+
+    # 检查邮箱是否已存在
+    db_user = get_user_by_email(db, email=user_in.email)
+    if db_user:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="邮箱已注册")
+
+    return create_user(db=db, username=user_in.username, email=user_in.email, password=user_in.password)
+
+
+# 登录接口
+@router.post("/login", response_model=LoginResponse)
+def login(form_data: LoginFrom, db: Session = Depends(get_db)):
+    db_user = authenticate_user(db, form_data.username, form_data.password)
+    if not db_user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+        # return {"message": "用户名或密码错误", "user": db_user}
+    else:
+        return {"message": "登录成功", "user": db_user}
+```
+
+### 12.创建main.py
+
+```python
+from fastapi import FastAPI
+from starlette.middleware.cors import CORSMiddleware
+
+from api.user import router as user_router
+
+app = FastAPI()
+#
 # 配置跨域，允许前端访问
 app.add_middleware(
     CORSMiddleware,
@@ -222,37 +274,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
-# 注册接口
-@app.post("/register", response_model=UserResponse)
-def register(user_in: UserCreate, db: Session = Depends(get_db)):
-    # 检查用户名是否已存在
-    db_user = user.get_user_by_username(db, username=user_in.username)
-    if db_user:
-        raise HTTPException(status_code=400, detail="用户名已注册")
-
-    # 检查邮箱是否已存在
-    db_user = user.get_user_by_email(db, email=user_in.email)
-    if db_user:
-        raise HTTPException(status_code=400, detail="邮箱已注册")
-
-    return user.create_user(db=db, username=user_in.username, email=user_in.email, password=user_in.password)
+# 把 router 挂载到 app 上
+app.include_router(user_router)
 
 
-# 登录接口
-@app.post("/login", response_model=LoginResponse)
-def login(form_data: LoginFrom, db: Session = Depends(get_db)):
-    print(form_data)
-    db_user = user.authenticate_user(db, form_data.username, form_data.password)
-    print(db_user)
-    if not db_user:
-        raise HTTPException(
-            status_code=400,
-            detail="用户名或密码错误",
-        )
-        # return {"message": "用户名或密码错误", "user": db_user}
-    else:
-        return {"message": "已登录", "user": db_user}
+@app.get("/")
+def root():
+    return {"message": "Hello World"}
 ```
 
 ## 环境准备
@@ -297,6 +325,11 @@ cd app/
 ````shell
 uvicorn main:app --host 0.0.0.0 --port 9000 --reload
 ````
+
+ -  Swagger UI 界面
+```
+http://localhost:9000/docs/
+```
 
 ## 生成requirements.txt文件
 
@@ -350,5 +383,56 @@ ImportError: email-validator is not installed, run `pip install 'pydantic[email]
 ```
 需要安装包：
 ```shell
-pip install email-validator
+pip install email-validator 或者 pip install 'pydantic[email]'
+```
+
+## 测试
+
+```shell
+curl -XGET "http://localhost:9000/"
+```
+
+ - 注册功能测试：
+
+```shell
+curl -X POST "http://127.0.0.1:9000/users/register"   -H "Content-Type: application/json"   -d '{
+    "username": "tom",
+    "email": "tom@example.com",
+    "password": "123456"
+  }'
+```
+
+ - 登录功能测试：
+
+```shell
+curl -X POST "http://127.0.0.1:9000/users/login" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "tom",
+    "password": "123456"
+  }'
+```
+
+
+## 登录密码密文功能
+
+ - 安装相关包
+
+```shell
+pip install "pwdlib[argon2]"
+```
+
+ - 添加app/core/securiy.py
+
+```python
+from pwdlib import PasswordHash
+
+password_hash = PasswordHash.recommended()
+
+def get_password_hash(password: str) -> str:
+    return password_hash.hash(password)
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return password_hash.verify(plain_password, hashed_password)
 ```
