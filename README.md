@@ -317,6 +317,8 @@ alembic upgrade head
 
 ## 启动项目
 
+ - 启动方式A
+
 ```shell
 cd app/
 ```
@@ -324,6 +326,26 @@ cd app/
 
 ````shell
 uvicorn main:app --host 0.0.0.0 --port 9000 --reload
+````
+
+ - 启动方式B
+
+
+``` 
+[注意]：
+
+1.相关*.py文件引用项目自定义模块(python)包的地方,全部修改为“app.xxx.xxx”
+2.启动项目时，core/config.py文件中，修改为：
+```
+
+```python
+env_file=".env"
+```
+
+启动命令：
+
+````shell
+uvicorn app.main:app --host 0.0.0.0 --port 9000 --reload
 ````
 
  -  Swagger UI 界面
@@ -419,7 +441,7 @@ curl -X POST "http://127.0.0.1:9000/users/login" \
  - 安装相关包
 
 ```shell
-pip install "pwdlib[argon2]"
+pip install "pwdlib[argon2]" 
 ```
 
  - 添加app/core/securiy.py
@@ -436,3 +458,158 @@ def get_password_hash(password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return password_hash.verify(plain_password, hashed_password)
 ```
+
+## Docker部署
+
+- 更新requirements.txt文件，命令同上【生成requirements.txt文件】章节
+
+- 创建Dockerfile文件
+
+```dockerfile
+# 使用轻量级 Python 基础镜像
+FROM python:3.10-slim
+
+# 设置工作目录
+WORKDIR /code
+
+# 复制依赖文件并安装
+# 先复制 requirements.txt 可以利用 Docker 缓存层，只有当依赖变化时才重新安装
+COPY requirements.txt .
+RUN pip install --no-cache-dir --upgrade -r requirements.txt
+
+# 复制应用程序代码
+COPY . .
+
+# 暴露端口
+EXPOSE 8000
+
+# 启动命令
+# 注意：如果是异步 SQLAlchemy (asyncpg/aiomysql)，确保 uvicorn 使用 workers=1 或者处理好并发
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+- 创建.dockerignore文件(排除不必要的文件，加速构建并减小上下文大小)
+
+```dockerignore
+__pycache__
+.git
+.venv
+.env
+tests
+alembic.ini
+```
+
+- Docker build项目
+
+```shell
+docker build -t demo-backend:1.0 .
+```
+
+- 查看docker网络
+
+```shell
+docker network ls
+```
+
+- 查看docker网络有哪些容器
+
+````shell
+docker network inspect 网络编号/网络名称
+````
+
+- 创建自己的桥接网络
+
+```shell
+docker network create some-network
+```
+
+- 把容器的some-sql挂到自己的桥接网络上
+
+````shell
+docker network connect some-network some-mysql
+````
+
+- Docker run项目
+
+````shell
+docker run -d   --name demo-backend   --network some-network   -p 8000:8000   \
+-e DATABASE_URL="mysql+pymysql://test:123456@some-mysql:3306/test?charset=utf8mb4"   \
+-e SECRET_KEY="change-this-secret-key-to-a-long-random-string"  \
+ -e ALGORITHM="HS256"   -e ACCESS_TOKEN_EXPIRE_MINUTES="60"   demo-backend:1.0
+````
+
+- 测试
+
+````shell
+curl -X POST "http://127.0.0.1:8000/users/login"  -H "Content-Type: application/json" -d '{"username": "youling", "password": "123456"}'
+````
+
+
+- 创建docker-compose.yml文件
+
+````
+services:
+
+  backend:
+    image: demo-backend:1.0
+    container_name: demo-backend
+    environment:
+      DATABASE_URL: mysql+pymysql://test:123456@some-mysql:3306/test?charset=utf8mb4
+      SECRET_KEY: change-this-secret-key-to-a-long-random-string
+      ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: 60
+    ports:
+      - "8000:8000"
+    networks:
+      - some-network
+    restart: always
+
+  frontend:
+    image: demo-frontend:1.0
+    container_name: demo-frontend
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+    networks:
+      - some-network
+    restart: always
+networks:
+  some-network:
+    external: true
+````
+
+然后运行
+
+在运行之前
+
+【注意】：
+
+先手工停掉并删除demo-frontend(前端)和demo-backend(后端)容器服务
+```shell
+docker container stop 容器编号
+```
+
+```shell
+docker container rm 容器编号
+```
+
+运行：
+
+```shell
+docker compose up -d
+```
+
+停止：
+
+```shell
+docker compose down
+```
+
+【 常见问题排查】
+
+````
+‌找不到 Dockerfile‌：确保你在包含 Dockerfile 的目录下运行命令，或者使用 -f 指定路径，如 docker build -t app -f ./docker/Dockerfile .。
+‌依赖安装失败‌：检查 requirements.txt 中的包名和版本是否正确，特别是数据库驱动（如 pymysql, psycopg2, aiomysql 等）是否与你的 SQLAlchemy 配置匹配。
+【docker logs 容器编号】#查看日志
+````

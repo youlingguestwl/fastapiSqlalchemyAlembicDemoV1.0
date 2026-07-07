@@ -2,9 +2,9 @@ from fastapi import Depends, HTTPException, APIRouter
 from sqlalchemy.orm import Session
 from starlette import status
 
-from crud.user import get_user_by_username, get_user_by_email, create_user, authenticate_user
-from db.session import get_db
-from schemas.user import LoginFrom, UserResponse, UserCreate, LoginResponse
+from app.crud.user import get_user_by_username, get_user_by_email, create_user, authenticate_user
+from app.db.session import get_db
+from app.schemas.user import LoginFrom, UserResponse, UserCreate, LoginResponse
 
 # 创建用户路由分组
 router = APIRouter(prefix="/users", tags=["用户"])

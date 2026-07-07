@@ -1,8 +1,8 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core.securiy import get_password_hash, verify_password
-from models.user import User
+from app.core.securiy import get_password_hash, verify_password
+from app.models.user import User
 
 
 def get_user_by_username(db: Session, username: str):
