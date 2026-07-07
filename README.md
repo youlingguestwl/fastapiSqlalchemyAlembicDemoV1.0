@@ -574,6 +574,18 @@ services:
     networks:
       - some-network
     restart: always
+    
+  java-backend:
+    image: dspringboot4_jdk21_python_integration_demo-backend:1.0
+    container_name: my-spring-app
+    ports:
+      - "9080:9080"
+    environment:
+      - SERVER_PORT=9080
+    networks:
+      - some-network
+    restart: always
+    
 networks:
   some-network:
     external: true
